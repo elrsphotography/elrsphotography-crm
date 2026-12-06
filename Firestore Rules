@@ -1,0 +1,39 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function studioExists() { return exists(/databases/$(database)/documents/settings/studio); }
+    function isStaff() {
+      return signedIn() && exists(/databases/$(database)/documents/staff/$(request.auth.uid));
+    }
+    function isOwner() {
+      return isStaff() &&
+        get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.role == 'owner';
+    }
+
+    // Public: studio name + logo, so the landing and login pages can show them.
+    match /settings/studio {
+      allow read: if true;
+      // The very first signup claims the studio and becomes the owner.
+      allow create: if signedIn() && !studioExists()
+                    && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isStaff();
+    }
+
+    // Team members. Only the owner can add or remove staff.
+    match /staff/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isOwner());
+      allow create: if signedIn() && request.auth.uid == uid && !studioExists()
+                    && request.resource.data.role == 'owner';
+      allow create, update, delete: if isOwner();
+    }
+
+    // Everything else (events, clients, invoices, crew, production, settings/*)
+    match /{col}/{docId} {
+      allow read, write: if isStaff()
+        && col != 'staff'
+        && !(col == 'settings' && docId == 'studio');
+    }
+  }
+}
